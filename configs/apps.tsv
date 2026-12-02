@@ -1,8 +1,7 @@
 # Fedora MacTahoe - desktop app catalog
 #
-# Installer's optional desktop app catalog.
-# Everything NOT listed here is infrastructure (kitty, fish, fastfetch,
-# ImageMagick, fzf, ripgrep, jq, nautilus-python, ...) and is always installed.
+# Installer's optional desktop app catalog. Core tools (Kitty, Fish,
+# Fastfetch, ImageMagick, fzf, ripgrep, jq, ...) are installed separately.
 # `update apps` keeps its own install/remove catalog because it must also
 # manage core packages (Firefox, Kitty) that this selection never offers.
 #
@@ -23,10 +22,6 @@ pavucontrol|dnf|pavucontrol|Volume Control|on|Utilities
 alacarte|dnf|alacarte|Main Menu|on|Utilities
 gnome-tweaks|dnf|gnome-tweaks|GNOME Tweaks|on|Utilities
 gnome-characters|dnf|gnome-characters|GNOME Characters|on|Utilities
-libreoffice-writer|dnf|libreoffice-writer|LibreOffice Writer|off|Productivity
-libreoffice-calc|dnf|libreoffice-calc|LibreOffice Calc|off|Productivity
-libreoffice-impress|dnf|libreoffice-impress|LibreOffice Impress|off|Productivity
-libreoffice|dnf|libreoffice|LibreOffice (all)|off|Productivity
 chrome|browser|google-chrome-stable|Google Chrome|on|Browsers
 edge|browser|microsoft-edge-stable|Microsoft Edge|off|Browsers
 code|browser|code|Visual Studio Code|on|Browsers

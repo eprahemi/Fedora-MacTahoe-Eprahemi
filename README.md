@@ -34,7 +34,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/eprahemi/Fedora-MacTahoe
 | **Avatars** | 7 custom profile pictures (512×512), all stock avatars replaced |
 | **Media** | Bonus videos silently copied to `~/Downloads/` |
 | **Keybindings** | Super+T → kitty · Super+E → nautilus · Ctrl+Shift+Esc → system monitor · Ctrl+Alt+V → volume control · Super+1-9 → workspace switch |
-| **Apps** | Firefox, Chrome, Edge, VS Code, Spotify, Discord, Obsidian, Proton VPN, VLC, Kdenlive, HandBrake, Celluloid, LibreOffice, and more |
+| **Apps** | Firefox, plus optional Chrome, Edge, VS Code, Spotify, Discord, Obsidian, Proton VPN, VLC, Kdenlive, HandBrake, Celluloid, and more |
 
 ## Built-in Commands
 
@@ -45,6 +45,7 @@ Fish comes with the macOS-inspired one-liners (`l`, `v`, `c`, `n`, `p`, `kit`,
 |---|---|
 | `update` | Full update menu — or `update quick` (no-prompt incremental), `update full`, `update config` |
 | `update <target>` | Update one piece at a time: icons, theme, fonts, sounds, extensions, gdm, wallpaper, pfp, gtk, videos, services, defaults, dconf, notifier, clean, wallvault — with `--help` per target |
+| `update apps` | Install or remove apps, including LibreOffice |
 | `update wallvault [link] [key]` | Code-gated wallpaper vault (500+ wallpapers, some +18) — one-time authorization code, live progress bar, silent AES-256 decryption |
 | `gdm` | GDM login-screen manager — switch wallpaper, `gdm info`, `gdm reload`, `gdm protect` (guards your GDM wallpaper from GNOME's default reset) |
 | `pfp` | Profile-picture manager — `current`, `info`, `save`, `remove`, `reset` |
@@ -83,6 +84,12 @@ The script walks through **29 steps** — everything from RPM Fusion + codecs to
 drivers (auto-detected), apps, theme compilation, wallpaper/avatar replacement, GNOME config, extensions, and shell
 setup. It pauses with clear prompts at key points, so nothing happens
 without you saying "go."
+
+LibreOffice is not included in any installer preset. To add it later, use
+`update apps` or install it manually. The custom Office-style PNGs still ship
+in [`icons/256x256/`](icons/256x256/), and the
+[optional desktop entries](desktop/optional/libreoffice/) are available for
+manual use without being installed automatically.
 
 ### Terminal notes
 

@@ -1,11 +1,18 @@
 {
-  "latest_version": "3.7.36",
+  "latest_version": "3.7.37",
   "bootstrap_sha256": "753ee03fdb172b3e45e0400bfa7b6177071bcde5b5b9dc4c1229d841433a1ff9",
-  "install_sha256": "d4f5a7fa78b641e6febe72c396eb8e4a7f0adbcb828165627f6b07362f85b379",
+  "install_sha256": "e8d6f69165937a0a63901d064bcf7629597896dfe7c0eee1f0c966e518a23da3",
   "update_sha256": "76c75bef34e49dfb39d1be1d6e3e3ac3ff6f41e27ddd7301d10171e309247399",
   "uninstall_sha256": "cceaeecce187adf5fb81afe72c3108dc23683141257227333312d929aa84f4cb",
   "asset_helper_sha256": "5791bdafc4cd77604c47aa530df4f4e31d6f23b2de3b48f08bb571b8059cfd78",
   "changelog": [
+    {
+      "version": "3.7.37",
+      "changes": [
+        "Remove LibreOffice and its individual apps from installer selection and fallback packages. Existing installations are not removed, and LibreOffice remains available in update apps.",
+        "Keep the custom Office-style icons bundled and make the matching desktop entries available as manual templates instead of installing them automatically."
+      ]
+    },
     {
       "version": "3.7.36",
       "changes": [

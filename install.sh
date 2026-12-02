@@ -2955,11 +2955,11 @@ apply_desktop_entries() {
   fi
 
   mkdir -p "$HOME/.local/share/applications"
-  local _copied=0 _desk _base _key _keep
+  local _copied=0 _desk _base _key
+  # Only top-level entries are installed. Subdirectories hold opt-in templates.
   for _desk in "$desktop_src"/*.desktop; do
     [ -f "$_desk" ] || continue
     _base="${_desk##*/}"
-    _keep=1
     _key=''
     case "$_base" in
       alacarte.desktop) _key=alacarte ;;
@@ -2967,28 +2967,9 @@ apply_desktop_entries() {
       com.rtosta.zapzap.desktop) _key=zapzap ;;
       io.github.amit9838.mousam.desktop) _key=mousam ;;
       io.github.celluloid_player.Celluloid.desktop) _key=celluloid ;;
-      libreoffice-calc.desktop) _key=libreoffice-calc ;;
-      libreoffice-impress.desktop) _key=libreoffice-impress ;;
-      libreoffice-writer.desktop) _key=libreoffice-writer ;;
       org.kde.kdenlive.desktop) _key=kdenlive ;;
-      libreoffice-startcenter.desktop)
-        # The start center is useful only when at least one suite app exists.
-        _keep=0
-        if _apps_wanted libreoffice-writer || _apps_wanted libreoffice-calc ||
-           _apps_wanted libreoffice-impress || _apps_installed_key libreoffice-writer ||
-           _apps_installed_key libreoffice-calc || _apps_installed_key libreoffice-impress; then
-          _keep=1
-        fi
-        ;;
     esac
-    if [ -n "$_key" ]; then
-      if _apps_wanted "$_key" || _apps_installed_key "$_key"; then
-        _keep=1
-      else
-        _keep=0
-      fi
-    fi
-    if [ "$_keep" -eq 0 ]; then
+    if [ -n "$_key" ] && ! _apps_wanted "$_key" && ! _apps_installed_key "$_key"; then
       log "Desktop entry $_base skipped — app not selected"
       continue
     fi
@@ -3617,8 +3598,8 @@ SUDOERS_TEMPLATE
 
 # ── APP SELECTION (BEGIN) ─────────────────────────────────────
 # The installer's optional desktop apps live in configs/apps.tsv
-# (key|kind|id|label|default|group). Anything that is not listed there is
-# infrastructure (kitty, fish, ImageMagick, fzf, …) and is always installed.
+# (key|kind|id|label|default|group). Core tools (Kitty, Fish, ImageMagick,
+# fzf, …) are installed separately.
 # `update apps` keeps its own install/remove catalog because it must also
 # manage core packages (Firefox, Kitty) that this prompt never offers.
 #
@@ -3827,12 +3808,12 @@ _apps_apply_selection() {
   APPS_HASH=$(printf '%s\n' "$APPS_SELECTED" | tr ' ' '\n' | sed '/^$/d' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)
 }
 
-# Fail-safe: no catalog means the historical behaviour — install everything.
+# Default to the built-in app lists when the catalog is unavailable.
 _apps_fallback_lists() {
   APPS_CATALOG_OK=0
   APPS_SELECTION='preset:all'
   APPS_SELECTED=''
-  APPS_DNF_EXTRA='celluloid vlc kdenlive pavucontrol alacarte gnome-tweaks gnome-characters libreoffice-writer libreoffice-calc libreoffice-impress'
+  APPS_DNF_EXTRA='celluloid vlc kdenlive pavucontrol alacarte gnome-tweaks gnome-characters'
   APPS_BROWSERS='chrome edge code'
   APPS_FLATPAKS='com.rtosta.zapzap io.github.amit9838.mousam com.mattjakeman.ExtensionManager com.github.tchx84.Flatseal it.mijorus.gearlever fr.handbrake.ghb info.febvre.Komikku md.obsidian.Obsidian com.protonvpn.www com.spotify.Client org.localsend.localsend_app'
   if [ "${INSTALL_DISCORD:-false}" = true ]; then
