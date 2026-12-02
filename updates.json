@@ -1,11 +1,18 @@
 {
-  "latest_version": "3.7.40",
+  "latest_version": "3.7.41",
   "bootstrap_sha256": "785c9022723b187aacb4755632b63c6d100a3f406c6018e8507d6178a4cba947",
-  "install_sha256": "5e84e7cdc49fd4617811c459dc02f13af16ed3452b4cb0db3ad2514f53abbaf9",
+  "install_sha256": "c13cd26b199e2a370d0cf91e6b04836b6afab3bf7f079d930e5c19e024aa1611",
   "update_sha256": "324371a2f6c151e006c0bbce8bb027275dce488875371163db18094c280e55df",
   "uninstall_sha256": "dcd553e8925348c76feb1fa2843608e2de138bcd57792e8b127e0ef4dcdf23b6",
   "asset_helper_sha256": "5791bdafc4cd77604c47aa530df4f4e31d6f23b2de3b48f08bb571b8059cfd78",
   "changelog": [
+    {
+      "version": "3.7.41",
+      "changes": [
+        "Fix: answering Yes to \"Set the Himeno wallpaper as your desktop background?\" was ignored when only the +18 Wallvault collection was installed and the collection question was answered \"Leave untouched\" (also the Enter default). The Himeno wallpaper comes from the installer itself, so Yes now always sets it, whatever happens to the collection; a failure restores the previous wallpaper and is reported. Answering No still keeps the current wallpaper.",
+        "apply_wallpapers is deliberately not bumped: re-running it from `update` would reuse an old saved Yes and could replace a wallpaper picked later. The fix applies on the next full install run, which asks the question again, and to `update wallpaper`."
+      ]
+    },
     {
       "version": "3.7.40",
       "changes": [

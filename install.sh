@@ -472,6 +472,37 @@ _preserve_active_wallpaper() {
   fi
 }
 
+# Set the Himeno desktop wallpaper (the user's Yes to the desktop question).
+# It comes from this bundle, so it never depends on which wallpaper collection
+# is installed or kept. On failure the previous settings are restored.
+_asset_set_desktop_wallpaper() {
+  local snap image
+  if ! snap=$(_asset_tool snapshot); then
+    warn 'Could not preserve the current wallpaper settings — desktop wallpaper not changed'
+    return 1
+  fi
+  if ! image=$(_asset_tool desktop "$BUNDLE/wallpapers/desktop/Himeno Fedora.jpg") ||
+     ! _asset_tool activate "$snap" "$image"; then
+    _asset_tool restore "$snap" || warn "Restore wallpaper settings from $snap"
+    warn 'Could not set the Himeno desktop wallpaper — previous wallpaper kept'
+    return 1
+  fi
+  ok 'Himeno set as your desktop wallpaper'
+}
+
+# A collection choice that installs nothing still honours the desktop
+# question: Yes sets Himeno, otherwise the step is reported as skipped.
+_asset_pack_kept() {
+  local kind="$1" reason="$2"
+  if [ "$kind" = wallpaper ] && [ "${INSTALL_DESKTOP_WALLPAPER:-false}" = true ]; then
+    log "Wallpaper collection unchanged ($reason)"
+    _asset_set_desktop_wallpaper || return 1
+    return 0
+  fi
+  _VISUAL_SKIP_REASON="$reason"
+  return 0
+}
+
 _install_asset_pack() {
   local kind="$1" variant=normal mode=replace current stage legacy plan active_snapshot image choice
   # Legacy clients (older update.fish) signalled `update pfp add` via
@@ -512,7 +543,7 @@ _install_asset_pack() {
     case "$choice" in
       1|replace) variant=normal; mode=replace ;;
       2|add) variant=normal; mode=add ;;
-      *) rm -rf -- "$stage"; _VISUAL_SKIP_REASON='existing collection kept by request'; return 0 ;;
+      *) rm -rf -- "$stage"; _asset_pack_kept "$kind" 'existing collection kept by request' || return 1; return 0 ;;
     esac
   elif [ "$current" = normal ]; then
     # A choice may add a pack, never silently remove the installed normal one.
@@ -522,8 +553,9 @@ _install_asset_pack() {
   if [ "$variant" != normal ] && [ "$variant" != keep ]; then
     if { [ "$kind" = avatar ] && [ "${SKIP_FACES_18:-false}" = true ]; } ||
        { [ "$kind" = wallpaper ] && [ "${SKIP_WALLPAPER_18:-false}" = true ]; }; then
-      _VISUAL_SKIP_REASON='hosted asset unavailable; existing collection preserved'
-      rm -rf -- "$stage"; return 0
+      rm -rf -- "$stage"
+      _asset_pack_kept "$kind" 'hosted asset unavailable; existing collection preserved' || return 1
+      return 0
     fi
     if [ "$kind" = wallpaper ]; then
       if ! _net_download "$WALLPAPER_18_URL" "$stage/extra-1.zip" --max-time 90 -b 'download_warning=1'; then
