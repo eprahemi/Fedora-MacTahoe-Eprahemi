@@ -1,11 +1,17 @@
 {
-  "latest_version": "3.7.39",
+  "latest_version": "3.7.40",
   "bootstrap_sha256": "785c9022723b187aacb4755632b63c6d100a3f406c6018e8507d6178a4cba947",
-  "install_sha256": "2a1291f7b861aabed00dca4d45db75e921efb11ca186b1b2a62ddfdc2e3de9f9",
+  "install_sha256": "5e84e7cdc49fd4617811c459dc02f13af16ed3452b4cb0db3ad2514f53abbaf9",
   "update_sha256": "324371a2f6c151e006c0bbce8bb027275dce488875371163db18094c280e55df",
   "uninstall_sha256": "dcd553e8925348c76feb1fa2843608e2de138bcd57792e8b127e0ef4dcdf23b6",
   "asset_helper_sha256": "5791bdafc4cd77604c47aa530df4f4e31d6f23b2de3b48f08bb571b8059cfd78",
   "changelog": [
+    {
+      "version": "3.7.40",
+      "changes": [
+        "Fix a leftover message from before 3.7.39: the automatic-updates step said \"security downloads only\" although security fixes now install automatically. Text only; no step re-runs."
+      ]
+    },
     {
       "version": "3.7.39",
       "changes": [

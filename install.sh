@@ -5272,7 +5272,7 @@ try:
             os.link(stage, path)
         else:
             os.replace(stage, path)
-        print('Automatic updates: security downloads only; admin settings preserved')
+        print('Automatic updates: security fixes install automatically; other settings preserved')
 except (OSError, ValueError, configparser.Error) as error:
     print(f'DNF automatic configuration merge failed: {error}', file=sys.stderr)
     sys.exit(1)
