@@ -2135,10 +2135,10 @@ function _update_target_menu --description 'pick any target from a numbered list
 end
 
 # ══════════════════════════════════════════════════════════════
-# wallvault — Wallvault asset vault (authorized bundle)
+# wallvault — Wallvault wallpaper bundle (open to every user)
 # ══════════════════════════════════════════════════════════════
 # update wallvault | update wall | update w
-# Flow: yes/no → one-time authorization code (no account needed) →
+# Flow: yes/no (with the 18+ notice) →
 # boxed live transfer with a hand-rolled progress bar (curl runs in
 # the background; the size comes from a HEAD probe) → decryption via
 # 7zip with the baked-in key (never prompted, never displayed, only
@@ -2167,19 +2167,19 @@ function _update_wallvault_save --argument-names cfg url key
     return $code
 end
 
-function _update_target_wallvault --description 'Wallvault asset vault — gated bundle, boxed live transfer, decrypted, staged into Downloads'
+function _update_target_wallvault --description 'Wallvault wallpaper bundle — boxed live transfer, extracted, staged into Downloads'
     set -l cfg_dir "$HOME/.cache/fedora-mactahoe"
     set -l cfg "$cfg_dir/wallvault.conf"
     set -l default_url "https://drive.usercontent.google.com/download?id=1JOG25rsQKL-e4yx86HLsue8gkzsp9QHW&export=download&confirm=t"
-    # baked-in archive decryption key — applied automatically in the background;
-    # the user is never asked for it and never sees it (authorization code is
-    # the only interactive credential).
+    # Archive key used automatically for every user. It ships in this public
+    # file, so it is NOT a secret and grants no access control: the bundle is
+    # deliberately open to everyone who runs `update wallvault`.
     set -l default_key "hentailover"
 
     # ── subcommand: store an optional archive decryption key ──
     # update wallvault pass <key> — key optional; silent prompt if omitted
     # (only used when the archive is genuinely encrypted; plain zips
-    #  never touch the key — the authorization code is the only gate)
+    #  never touch the key)
     if set -q argv[1]; and string match -q 'pass' -- $argv[1]
         set -l key ""
         if set -q argv[2]
@@ -2278,40 +2278,6 @@ function _update_target_wallvault --description 'Wallvault asset vault — gated
         case '*'
             printf "\n  \e[1;31m✘ Operation aborted.\e[0m\n"
             return 1
-    end
-
-    # ── one-time authorization code ──
-    set -l code (random 100000 999999)
-    set -l code_start (date +%s)
-    set -l attempts 3
-    printf "\n"
-    _update_box_top
-    _update_box_title "YOUR CODE" "1;37"
-    _update_box_text ""
-    _update_box_title (string join ' ' (string split '' -- $code)) "1;36"
-    _update_box_text ""
-    _update_box_text "Enter your code to begin." "1;37"
-    _update_box_bottom
-    while test $attempts -gt 0
-        read -l got -P "  Authorization code: "
-        if test $status -ne 0
-            printf "\n  \e[1;31m✘ Operation aborted.\e[0m\n"
-            return 1
-        end
-        if test (math (date +%s) - $code_start) -gt 600
-            printf "\n  \e[1;31m✘ Authorization expired — re-run update wallvault.\e[0m\n"
-            return 1
-        end
-        if test "$got" = "$code"
-            break
-        end
-        set attempts (math $attempts - 1)
-        if test $attempts -gt 0
-            printf "\n  \e[1;31m✘ Verification failed — %d attempt(s) remaining.\e[0m\n" $attempts
-        else
-            printf "\n  \e[1;31m✘ Verification failed — access locked. Re-run for a new code.\e[0m\n"
-            return 1
-        end
     end
 
     # ── workspace allocation + Ctrl+C safety ──

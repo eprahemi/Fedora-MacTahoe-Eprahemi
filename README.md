@@ -46,7 +46,7 @@ Fish comes with the macOS-inspired one-liners (`l`, `v`, `c`, `n`, `p`, `kit`,
 | `update` | Full update menu — or `update quick` (no-prompt incremental), `update full`, `update config` |
 | `update <target>` | Update one piece at a time: icons, theme, fonts, sounds, extensions, gdm, wallpaper, pfp, gtk, videos, services, defaults, dconf, notifier, clean, wallvault — with `--help` per target |
 | `update apps` | Install or remove apps, including LibreOffice |
-| `update wallvault [link] [key]` | Code-gated wallpaper vault (500+ wallpapers, some +18) — one-time authorization code, live progress bar, silent AES-256 decryption |
+| `update wallvault [link] [key]` | Wallpaper vault (500+ wallpapers, some +18) — asks before downloading, live progress bar, automatic extraction. Open to every user: its archive key ships with the project and is not a secret |
 | `gdm` | GDM login-screen manager — switch wallpaper, `gdm info`, `gdm reload`, `gdm protect` (guards your GDM wallpaper from GNOME's default reset) |
 | `pfp` | Profile-picture manager — `current`, `info`, `save`, `remove`, `reset` |
 | `smb` | SMB share manager — `list`, `add`, `remove`, `rename`, `password` |

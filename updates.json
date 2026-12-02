@@ -1,11 +1,21 @@
 {
-  "latest_version": "3.7.38",
+  "latest_version": "3.7.39",
   "bootstrap_sha256": "785c9022723b187aacb4755632b63c6d100a3f406c6018e8507d6178a4cba947",
-  "install_sha256": "598453757923fceb452534f3f77b19836b3f7408da71c6543e2e424bb68bfcf5",
-  "update_sha256": "76c75bef34e49dfb39d1be1d6e3e3ac3ff6f41e27ddd7301d10171e309247399",
-  "uninstall_sha256": "cceaeecce187adf5fb81afe72c3108dc23683141257227333312d929aa84f4cb",
+  "install_sha256": "2a1291f7b861aabed00dca4d45db75e921efb11ca186b1b2a62ddfdc2e3de9f9",
+  "update_sha256": "324371a2f6c151e006c0bbce8bb027275dce488875371163db18094c280e55df",
+  "uninstall_sha256": "dcd553e8925348c76feb1fa2843608e2de138bcd57792e8b127e0ef4dcdf23b6",
   "asset_helper_sha256": "5791bdafc4cd77604c47aa530df4f4e31d6f23b2de3b48f08bb571b8059cfd78",
   "changelog": [
+    {
+      "version": "3.7.39",
+      "changes": [
+        "Security: `gdm protect on` no longer runs restore.sh as root from home folders at boot. The boot service now runs only a root-owned copy of the engine in /var/lib/mactahoe-gdm, checked against the pinned fingerprint; the saved wallpaper is copied in as data. Existing installs are migrated by the apply_configs step (the safe wrapper is written first, even offline), and every `gdm` apply refreshes the copy.",
+        "Security: the gdm command downloads only the reviewed FedoraTahoe-GDM commit, verifies it, and runs the engine from a root-owned verified copy. A saved engine that does not match is refreshed and never run as root. The engine fingerprint now ignores .gitignore and the per-user state files, in install.sh as well.",
+        "Fedora security updates now install automatically: dnf5-automatic applies security advisories only, never reboots, and PackageKit stays off. Everything else stays manual (sudo dnf upgrade).",
+        "update wallvault: remove the decorative one-time authorization code; the yes/no question with the 18+ notice remains. The archive key is documented as public, since the vault is open to every user.",
+        "uninstall.sh removes the protected engine copy and recognises the new automatic-update setting."
+      ]
+    },
     {
       "version": "3.7.38",
       "changes": [
@@ -672,7 +682,7 @@
     "apply_desktop_entries": "1.0",
     "ensure_celluloid_default": "1.0",
     "configure_nautilus_defaults": "3.7.29",
-    "apply_configs": "3.7.38",
+    "apply_configs": "3.7.39",
     "apply_dconf": "3.7.38",
     "optimize_system_resources": "1.1",
     "apply_wallpapers": "3.7.36",
@@ -682,7 +692,7 @@
     "setup_firefox_theme": "3.7.9",
     "setup_flatpak_theme": "1.0",
     "install_sounds": "3.7.29",
-    "install_updater": "3.7.29",
+    "install_updater": "3.7.39",
     "install_ktheme_watcher": "3.7.29",
     "setup_terminal": "3.7.29",
     "setup_shell": "1.0",

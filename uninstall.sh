@@ -597,11 +597,12 @@ fi
 
 # ── 1c. dnf5-automatic (installer enabled the timer + own config) ──
 if state_has_step "install_updater"; then
-  log "Disabling automatic security-update downloads"
+  log "Disabling automatic security updates"
   run "sudo systemctl disable --now dnf5-automatic.timer 2>/dev/null || true"
   # /etc/dnf/automatic.conf was overwritten by install.sh — restore the
   # packaged default by reinstalling the plugin (keeps the package).
-  if [ -f /etc/dnf/automatic.conf ] && grep -q "apply_updates = no" /etc/dnf/automatic.conf 2>/dev/null; then
+  # 3.7.39+ writes apply_updates = yes; earlier releases wrote no.
+  if [ -f /etc/dnf/automatic.conf ] && grep -Eq '^[[:space:]]*apply_updates[[:space:]]*=[[:space:]]*(yes|no)' /etc/dnf/automatic.conf 2>/dev/null; then
     if confirm "Restore the stock automatic.conf (dnf reinstall dnf5-plugin-automatic)? [Y/n]: " Y; then
       _fed_critical "sudo dnf reinstall -y dnf5-plugin-automatic" "dnf5-plugin-automatic could not be reinstalled; automatic.conf was not restored"
       ok "dnf5-plugin-automatic config restored to stock"
@@ -1059,6 +1060,10 @@ if [ -f /etc/systemd/system/mactahoe-gdm-restore.service ]; then
 fi
 if [ -f /usr/local/sbin/mactahoe-gdm-restore.sh ]; then
   _fed_critical "sudo rm -f /usr/local/sbin/mactahoe-gdm-restore.sh" "GDM restore helper could not be removed"
+fi
+# 3.7.39+: the root-owned, verified engine copy the boot service runs.
+if [ -d /var/lib/mactahoe-gdm ]; then
+  _fed_critical "sudo rm -rf /var/lib/mactahoe-gdm" "GDM protected engine copy could not be removed"
 fi
 _fed_try "sudo systemctl daemon-reload" "systemd could not be reloaded after removing the GDM helper"
 # MacTahoe tweaks.sh -g also themes the GDM shell. The only reliable way to
