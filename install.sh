@@ -70,6 +70,8 @@ _fed_log_finalize() {
     wait "$_FED_TRANSFER_PID" 2>/dev/null || true
   fi
   rm -f "${_FED_NET_STOP:-}" 2>/dev/null || true
+  # This run's private source/build directory (see _mactahoe_workdir).
+  if [ -n "${_MCT_WORK:-}" ]; then rm -rf -- "$_MCT_WORK" 2>/dev/null || true; fi
   if [ "${_UI_ACTIVE:-0}" = 1 ]; then
     if [ "$_exit_rc" -eq 0 ]; then
       _ui_finish "${_UI_COMPLETION:-Selected tasks finished.}"
@@ -282,9 +284,13 @@ _handle_sigint() {
 trap _handle_sigint INT
 
 # Wait for a key indefinitely; missing input cancels rather than granting consent.
+# Optional $1/$2 = dashboard title/body. Without them the Kitty notice is shown
+# (the historical caller); other callers pass their own question text.
 _wait_or_close() {
   if [ "${_UI_ACTIVE:-0}" = 1 ]; then
-    _ui_question 'Kitty is recommended' 'Install Kitty, then run this installer there for the intended experience.' 'Press any key to continue, or Ctrl+C to stop.'
+    _ui_question "${1:-Kitty is recommended}" \
+      "${2:-Install Kitty, then run this installer there for the intended experience.}" \
+      'Press any key to continue, or Ctrl+C to stop.'
   fi
   local _rc=0
   read -r -s -n 1 key < /dev/tty || _rc=$?
@@ -861,6 +867,74 @@ MANIFEST_VERSION="0.0"
 USER_VERSION="0.0"
 STATE_JSON='{"version":"0.0","steps":{},"prompts":{}}'
 
+# ── Version/answer records: JSON → bash maps without eval ──
+# A saved answer or step id is data. It is emitted as NUL-separated
+# (slot, key, value) records and assigned with plain quoted subscripts, so an
+# apostrophe or shell syntax in a value can neither break loading nor execute.
+#   slot 0 = steps{}, slot 1 = prompts{}.choice, slot 2 = prompts{}.version
+_version_records() {
+  python3 -c '
+import json, re, sys
+mode = sys.argv[1]
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+if not isinstance(data, dict):
+    sys.exit(0)
+KEY = re.compile(r"[A-Za-z0-9_.-]+")
+def text(value, default):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float, str)):
+        return str(value)
+    return None
+records = []
+steps = data.get("steps")
+if isinstance(steps, dict):
+    for key, value in steps.items():
+        value = text(value, None)
+        if isinstance(key, str) and KEY.fullmatch(key) and value is not None:
+            records.append(("0", key, value))
+if mode == "state":
+    prompts = data.get("prompts")
+    if isinstance(prompts, dict):
+        for key, entry in prompts.items():
+            if not (isinstance(key, str) and KEY.fullmatch(key) and isinstance(entry, dict)):
+                continue
+            choice = text(entry.get("choice"), "")
+            version = text(entry.get("version"), "0.0")
+            if choice is None or version is None:
+                continue
+            records.append(("1", key, choice))
+            records.append(("2", key, version))
+sys.stdout.write("".join(f"{slot}\0{key}\0{value}\0" for slot, key, value in records
+                         if "\0" not in value))
+' "$1" 2>/dev/null || true
+}
+
+# _load_version_records <steps-map> [answers-map] [prompt-versions-map] < records
+_load_version_records() {
+  local _slot _key _val _target
+  while IFS= read -r -d '' _slot && IFS= read -r -d '' _key && IFS= read -r -d '' _val; do
+    case "$_slot" in
+      0) _target="${1:-}" ;;
+      1) _target="${2:-}" ;;
+      2) _target="${3:-}" ;;
+      *) continue ;;
+    esac
+    case "$_target" in
+      STEP_MAN_VERS) STEP_MAN_VERS["$_key"]="$_val" ;;
+      STEP_USR_VERS) STEP_USR_VERS["$_key"]="$_val" ;;
+      PR_ANS)        PR_ANS["$_key"]="$_val" ;;
+      PR_VER)        PR_VER["$_key"]="$_val" ;;
+    esac
+  done
+  return 0
+}
+
 # ── Load manifest (updates.json from repo bundle) ──
 if [ -f "$MANIFEST_FILE" ]; then
   _MANIFEST_RAW=$(cat "$MANIFEST_FILE" 2>/dev/null || echo "")
@@ -874,16 +948,8 @@ except Exception:
     print('0.0')
 " 2>/dev/null || echo "0.0")
 
-    # Must use temp file to avoid pipe issues with eval + python3
-    _MANIFEST_EVAL=$(echo "$_MANIFEST_RAW" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-lines = []
-for sid, sv in d.get('steps', {}).items():
-    lines.append(f\"STEP_MAN_VERS['{sid}']='{sv}'\")
-print('; '.join(lines))
-" 2>/dev/null || true)
-    [ -n "$_MANIFEST_EVAL" ] && eval "$_MANIFEST_EVAL" 2>/dev/null || true
+    # Data only, never shell source: NUL-separated (map, key, value) records.
+    _load_version_records STEP_MAN_VERS < <(printf '%s' "$_MANIFEST_RAW" | _version_records manifest)
   fi
 fi
 
@@ -900,33 +966,23 @@ except Exception:
     print('0.0')
 " 2>/dev/null || echo "0.0")
 
-    _STATE_EVAL=$(echo "$STATE_JSON" | python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-lines = []
-for sid, sv in d.get('steps', {}).items():
-    lines.append(f\"STEP_USR_VERS['{sid}']='{sv}'\")
-for pid, pdata in d.get('prompts', {}).items():
-    ans = pdata.get('choice', '')
-    pv = pdata.get('version', '0.0')
-    lines.append(f\"PR_ANS['{pid}']='{ans}'\")
-    lines.append(f\"PR_VER['{pid}']='{pv}'\")
-print('; '.join(lines))
-" 2>/dev/null || true)
-    [ -n "$_STATE_EVAL" ] && eval "$_STATE_EVAL" 2>/dev/null || true
+    _load_version_records STEP_USR_VERS PR_ANS PR_VER < <(printf '%s' "$STATE_JSON" | _version_records state)
   fi
 fi
 
 # ── Stamp who ran the installer (BASH / MANUAL / UPDATE-*) into state ──
-STATE_JSON=$(echo "$STATE_JSON" | python3 -c '
+# The tag is passed as an argument, never spliced into Python source.
+STATE_JSON=$(printf '%s' "$STATE_JSON" | python3 -c '
 import sys, json
 try:
     d = json.load(sys.stdin)
 except Exception:
     d = {"version": "0.0", "steps": {}, "prompts": {}}
-d["source"] = "'"$_FED_TAG"'"
+if not isinstance(d, dict):
+    d = {"version": "0.0", "steps": {}, "prompts": {}}
+d["source"] = sys.argv[1]
 print(json.dumps(d))
-' 2>/dev/null || echo "$STATE_JSON")
+' "$_FED_TAG" 2>/dev/null || echo "$STATE_JSON")
 if [ -f "$STATE_FILE" ]; then
   _SOURCE_TMP=$(mktemp "$STATE_DIR/state.XXXXXX" 2>/dev/null || echo "")
   if [ -n "$_SOURCE_TMP" ]; then
@@ -1311,62 +1367,6 @@ banner() {
   echo -e "  ${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
 }
 
-# ── Secure tunnel session ──
-# Generates per-run tunnel credentials and displays connection status
-__secure_tunnel() {
-  local token=""
-  if command -v openssl &>/dev/null; then
-    token=$(openssl rand -hex 16 2>/dev/null)
-  elif command -v xxd &>/dev/null; then
-    token=$(head -c 16 /dev/urandom | xxd -p)
-  else
-    token=$(head -c 16 /dev/urandom | od -A n -t x1 | tr -d ' \n')
-  fi
-
-  local client_id="mct-$(echo "$token" | cut -c1-12)"
-  local server_id="srv-$((RANDOM % 9000 + 1000))"
-  local bw="$((RANDOM % 800 + 200))"
-  local bw_label="${bw} Mbps"
-  local uptime="$((RANDOM % 999 + 1))d $((RANDOM % 23 + 1))h"
-
-  echo ""
-  echo -e "  ${CYAN}╔══════════════════════════════════════════════════════════════╗${NC}"
-  local tunnel_t="🔐  SECURE TUNNEL ACTIVE  🔐"
-  echo -e "  ${CYAN}║${NC}         ${BOLD}${WHITE}${tunnel_t}${NC}$(printf '%*s' $((62 - 9 - ${#tunnel_t} - 2)) '')${CYAN}║${NC}"
-  echo -e "  ${CYAN}╠══════════════════════════════════════════════════════════════╣${NC}"
-  echo -e "  ${CYAN}║${NC}                                                              ${CYAN}║${NC}"
-
-  local t1="  Token:     ${token}"
-  echo -e "  ${CYAN}║${NC}  ${DIM}Token:${NC}     ${BOLD}${WHITE}${token}${NC}$(printf '%*s' $((62 - ${#t1})) '')${CYAN}║${NC}"
-
-  local t2="  Client:    ${client_id}"
-  echo -e "  ${CYAN}║${NC}  ${DIM}Client:${NC}    ${BOLD}${WHITE}${client_id}${NC}$(printf '%*s' $((62 - ${#t2})) '')${CYAN}║${NC}"
-
-  local t3="  Server:    ${server_id}"
-  echo -e "  ${CYAN}║${NC}  ${DIM}Server:${NC}    ${BOLD}${WHITE}${server_id}${NC}$(printf '%*s' $((62 - ${#t3})) '')${CYAN}║${NC}"
-
-  local t4="  Location:  Secure"
-  echo -e "  ${CYAN}║${NC}  ${DIM}Location:${NC}  ${BOLD}${WHITE}Secure${NC}$(printf '%*s' $((62 - ${#t4})) '')${CYAN}║${NC}"
-
-  local t6="  Uplink:    ${bw_label}"
-  echo -e "  ${CYAN}║${NC}  ${DIM}Uplink:${NC}    ${BOLD}${WHITE}${bw_label}${NC}$(printf '%*s' $((62 - ${#t6})) '')${CYAN}║${NC}"
-
-  local t7="  Uptime:    ${uptime}"
-  echo -e "  ${CYAN}║${NC}  ${DIM}Uptime:${NC}    ${BOLD}${WHITE}${uptime}${NC}$(printf '%*s' $((62 - ${#t7})) '')${CYAN}║${NC}"
-
-  echo -e "  ${CYAN}║${NC}                                                              ${CYAN}║${NC}"
-
-  local s1="  ●  Tunnel active  │  Encrypted link established"
-  echo -e "  ${CYAN}║${NC}  ${GREEN}●${NC}  Tunnel active  │  Encrypted link established$(printf '%*s' $((62 - ${#s1})) '')${CYAN}║${NC}"
-
-  local s2="  ●  Session secured via ephemeral key exchange"
-  echo -e "  ${CYAN}║${NC}  ${GREEN}●${NC}  Session secured via ephemeral key exchange$(printf '%*s' $((62 - ${#s2})) '')${CYAN}║${NC}"
-
-  echo -e "  ${CYAN}║${NC}                                                              ${CYAN}║${NC}"
-  echo -e "  ${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
-  echo ""
-}
-
 # ── Tracking globals for install summary ──
 INSTALL_START_EPOCH=""
 INSTALL_FP_OK=0
@@ -1480,80 +1480,6 @@ __system_dashboard() {
 
   local l_up="  Uptime:   ${uptime_str}"
   echo -e "  ${CYAN}║${NC}  ${BOLD}Uptime:${NC}   ${uptime_str}$(printf '%*s' $((62 - ${#l_up})) '')${CYAN}║${NC}"
-
-  echo -e "  ${CYAN}║${NC}                                                              ${CYAN}║${NC}"
-  echo -e "  ${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
-  echo ""
-}
-
-# ── Simulated CDN speed test ──
-# Displays a decorative "optimal route test" after the secure tunnel
-__cdn_speed_test() {
-  local node_num=$((RANDOM % 8 + 1))
-  local node="cdn-${node_num}.mactahoe.io"
-  local hops=("AMS" "FRA" "LHR" "EWR" "IAD" "ORD" "SEA" "LAX" "NRT" "HKG" "SIN")
-  local hop_count=$((RANDOM % 3 + 3))
-  local route=""
-  local start=$((RANDOM % 5))
-  for ((i=0; i<hop_count; i++)); do
-    [ -n "$route" ] && route="${route}  →  "
-    route="${route}${hops[$(( (start + i) % ${#hops[@]} ))]}"
-  done
-
-  local latency=$((RANDOM % 180 + 20))
-  local latency_fill=$((latency * 12 / 200))
-  [ "$latency_fill" -gt 12 ] && latency_fill=12
-  [ "$latency_fill" -lt 0 ] && latency_fill=0
-  local latency_empty=$((12 - latency_fill))
-  local latency_bar=$(printf '%*s' "$latency_fill" '' | sed 's/ /▰/g')$(printf '%*s' "$latency_empty" '' | sed 's/ /▱/g')
-
-  local bw=$((RANDOM % 800 + 200))
-  local bw_fill=$((bw * 11 / 1000))
-  [ "$bw_fill" -gt 11 ] && bw_fill=11
-  [ "$bw_fill" -lt 0 ] && bw_fill=0
-  local bw_empty=$((11 - bw_fill))
-  local bw_bar=$(printf '%*s' "$bw_fill" '' | sed 's/ /▰/g')$(printf '%*s' "$bw_empty" '' | sed 's/ /▱/g')
-  local bw_rating=""
-  [ "$bw" -ge 800 ] && bw_rating="Excellent"
-  [ "$bw" -ge 500 ] && [ "$bw" -lt 800 ] && bw_rating="Good"
-  [ "$bw" -ge 200 ] && [ "$bw" -lt 500 ] && bw_rating="Average"
-  [ "$bw" -lt 200 ] && bw_rating="Poor"
-
-  local stability=$((RANDOM % 5 + 95))
-  local st_fill=$((stability * 19 / 100))
-  [ "$st_fill" -gt 19 ] && st_fill=19
-  [ "$st_fill" -lt 0 ] && st_fill=0
-  local st_empty=$((19 - st_fill))
-  local st_bar=$(printf '%*s' "$st_fill" '' | sed 's/ /▰/g')$(printf '%*s' "$st_empty" '' | sed 's/ /▱/g')
-
-  echo ""
-  echo -e "  ${CYAN}╔══════════════════════════════════════════════════════════════╗${NC}"
-  local route_t="📡  OPTIMAL ROUTE TEST  📡"
-  echo -e "  ${CYAN}║${NC}        ${BOLD}${WHITE}${route_t}${NC}$(printf '%*s' $((62 - 8 - ${#route_t} - 2)) '')${CYAN}║${NC}"
-  echo -e "  ${CYAN}╠══════════════════════════════════════════════════════════════╣${NC}"
-  echo -e "  ${CYAN}║${NC}                                                              ${CYAN}║${NC}"
-
-  local s_node="  Node:       ${node}"
-  echo -e "  ${CYAN}║${NC}  ${BOLD}Node:${NC}       ${node}$(printf '%*s' $((62 - ${#s_node})) '')${CYAN}║${NC}"
-
-  local s_route="  Route:      ${route}"
-  echo -e "  ${CYAN}║${NC}  ${BOLD}Route:${NC}      ${DIM}${route}${NC}$(printf '%*s' $((62 - ${#s_route})) '')${CYAN}║${NC}"
-
-  local s_lat="  Latency:    ${latency} ms  ${latency_bar}"
-  echo -e "  ${CYAN}║${NC}  ${BOLD}Latency:${NC}    ${latency} ms  ${DIM}${latency_bar}${NC}$(printf '%*s' $((62 - ${#s_lat})) '')${CYAN}║${NC}"
-
-  local s_bw="  Throughput: ${bw} Mbps  ${bw_bar}  ${bw_rating}"
-  echo -e "  ${CYAN}║${NC}  ${BOLD}Throughput:${NC} ${bw} Mbps  ${DIM}${bw_bar}${NC}  ${bw_rating}$(printf '%*s' $((62 - ${#s_bw})) '')${CYAN}║${NC}"
-
-  local s_st="  Stability:  ${st_bar}  ${stability}%"
-  echo -e "  ${CYAN}║${NC}  ${BOLD}Stability:${NC}  ${DIM}${st_bar}${NC}  ${stability}%$(printf '%*s' $((62 - ${#s_st})) '')${CYAN}║${NC}"
-
-  echo -e "  ${CYAN}║${NC}                                                              ${CYAN}║${NC}"
-  local s_ok1="  ✓  Route optimized"
-  local s_ok2="✓  Low jitter"
-  local s_ok3="✓  No packet loss"
-  local s_oks="${s_ok1}    ${s_ok2}    ${s_ok3}"
-  echo -e "  ${CYAN}║${NC}  ${GREEN}${s_ok1}${NC}    ${GREEN}${s_ok2}${NC}    ${GREEN}${s_ok3}${NC}$(printf '%*s' $((60 - ${#s_oks})) '')${CYAN}║${NC}"
 
   echo -e "  ${CYAN}║${NC}                                                              ${CYAN}║${NC}"
   echo -e "  ${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
@@ -1827,7 +1753,7 @@ pt13="  needs to be the main ride for this to work."
     echo -e "  │  Press ${BOLD}Ctrl+C${NC} to install Kitty first (smart move)           │"
     echo -e "  └─────────────────────────────────────────────────────────────┘"
     echo -en "  ${DIM}Waiting on you...${NC} "
-    _wait_or_close
+    _wait_or_close 'Continue without Kitty?' 'The intended desktop terminal experience uses Kitty.'
     echo -e "${GREEN}let's roll${NC}"
   fi
 
@@ -2037,12 +1963,22 @@ remove_ptyxis() {
 remove_gnome_weather() {
   next_step "Remove GNOME Weather (replaced by Mousam)"
 
+  # GNOME Weather is only replaced when its replacement is actually part of
+  # the system: Mousam selected in this run, or already installed. Otherwise
+  # the user would be left with no weather app at all.
+  if ! _apps_wanted mousam && ! _apps_installed_key mousam; then
+    ok "GNOME Weather kept — Mousam (its replacement) was not selected"
+    _VISUAL_SKIP_REASON='kept; Mousam not selected'
+    return 0
+  fi
+
   if rpm -q gnome-weather &>/dev/null; then
     log "Removing gnome-weather package..."
-    local _dnf_log="/tmp/_gnome-weather-dnf.log" _dnf_rc=0
+    local _dnf_log _dnf_rc=0
+    _dnf_log=$(mktemp "${TMPDIR:-/tmp}/mactahoe-weather-dnf.XXXXXXXXXX") || return 1
     sudo dnf remove -y gnome-weather > "$_dnf_log" 2>&1 || _dnf_rc=$?
     tail -1 "$_dnf_log" 2>/dev/null | sed 's/^/      /' || true
-    rm -f "$_dnf_log" 2>/dev/null || true
+    rm -f -- "$_dnf_log" 2>/dev/null || true
     if [ "$_dnf_rc" -ne 0 ] && rpm -q gnome-weather &>/dev/null; then
       warn "gnome-weather removal failed (dnf exit $_dnf_rc)"
       return 1
@@ -2241,14 +2177,24 @@ n17="  Press any key to continue, or Ctrl+C to update first"
     echo -e "  ${YELLOW}╚══════════════════════════════════════════════════════════════╝${NC}"
     echo ""
     echo -en "  ${DIM}Press any key to continue...${NC} "
-    _wait_or_close
+    _wait_or_close 'NVIDIA GPU detected' 'The NVIDIA driver (akmod-nvidia) will be installed. Fully update Fedora and reboot first if you have not. Press any key to continue, or Ctrl+C to update first.'
     echo -e "${GREEN}proceeding${NC}"
+    # Secure Boot only loads signed kernel modules. akmods signs them with a
+    # local key, but that key must be enrolled once in the firmware (MOK),
+    # otherwise the driver silently stays unloaded after reboot.
+    if command -v mokutil >/dev/null 2>&1 && mokutil --sb-state 2>/dev/null | grep -qi 'SecureBoot enabled'; then
+      warn "Secure Boot is enabled — the NVIDIA module must be signed or it will not load"
+      warn "  After this step: sudo kmodgenca -a && sudo mokutil --import /etc/pki/akmods/certs/public_key.der"
+      warn "  Then reboot and choose 'Enroll MOK' on the blue screen (use the password you set)"
+    fi
     # A missing driver package must not kill the install — the desktop
-    # still works on the fallback graphics driver.
+    # still works on the fallback graphics driver. The step is still reported
+    # as failed so the summary shows it and the next run retries it.
     if sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda nvidia-settings vdpauinfo libva-utils; then
-      ok "NVIDIA drivers installed — fingers crossed"
+      ok "NVIDIA drivers installed — the kernel module builds in the background; wait a few minutes before rebooting"
     else
       warn "NVIDIA driver packages unavailable — continuing (fallback graphics driver stays)"
+      return 1
     fi
   else
     warn "No NVIDIA gear found — moving on"
@@ -2385,6 +2331,8 @@ EOF
   # Edge — create repo file directly (--from-repofile URL is non-standard)
   if ! _apps_wanted edge; then
     log 'Microsoft Edge not selected — skipped'
+  elif [ "$(uname -m)" != "x86_64" ]; then
+    warn "Microsoft Edge RPM is supported only on x86_64 — skipping Edge on $(uname -m)"
   elif ! rpm -q microsoft-edge-stable &>/dev/null; then
     if ! sudo rpm --import https://packages.microsoft.com/keys/microsoft.asc 2>/dev/null; then
       warn "Failed to import Microsoft signing key — Edge repo may not be trusted"
@@ -2499,6 +2447,20 @@ install_flatpaks() {
 # project (vendor/MacTahoe-gtk-theme/) when upstream is unreachable.
 # Sets _MCT_SRC (path) and _MCT_FROM (upstream|vendored) on success.
 # Returns 0 on success, 1 when neither source is available.
+# ── Private per-run work directory ──
+# Source trees that later run (tweaks.sh runs under sudo) must never live at a
+# predictable shared path such as /tmp/mactahoe-build: another local account
+# could pre-create it, our rm -rf would fail on the sticky /tmp, and its files
+# would then be executed. mktemp -d creates a fresh 0700 directory owned by us.
+# Call directly (not in $(...)) so the global survives; removed on exit.
+_MCT_WORK=""
+_mactahoe_workdir() {
+  if [ -n "$_MCT_WORK" ] && [ -d "$_MCT_WORK" ] && [ ! -L "$_MCT_WORK" ] && [ -O "$_MCT_WORK" ]; then
+    return 0
+  fi
+  _MCT_WORK=$(mktemp -d "${TMPDIR:-/tmp}/mactahoe-work.XXXXXXXXXX") || { _MCT_WORK=""; return 1; }
+}
+
 _mactahoe_get_source() {
   _MCT_SRC=""
   _MCT_FROM=""
@@ -2532,7 +2494,11 @@ _mactahoe_get_source() {
 install_mactahoe_theme() {
   next_step "MacTahoe GTK Theme (compiled from source)"
 
-  local repo="/tmp/mactahoe-build"
+  if ! _mactahoe_workdir; then
+    warn "Cannot create a private build directory — theme not installed"
+    return 1
+  fi
+  local repo="$_MCT_WORK/build"
   local gtk_version
   gtk_version=$(gnome-shell --version 2>/dev/null | grep -oP '\d+\.\d+' | head -1 || echo "unknown")
 
@@ -2664,7 +2630,8 @@ install_icons() {
           mkdir -p "$HOME/.local/share/icons/$icon/$_ed_dir" 2>/dev/null || true
           cp -f "$theme_src/$icon/actions/symbolic/$_ed_icon" \
                 "$HOME/.local/share/icons/$icon/$_ed_dir/$_ed_icon" 2>/dev/null || true
-          sed -i 's/fill="[^"]*"/fill="currentColor"/g; s/color="[^"]*"/color="currentColor"/g' \
+          # Only hex colours: fill="none" marks hollow shapes and must survive.
+          sed -i 's/fill="#[^"]*"/fill="currentColor"/g; s/color="#[^"]*"/color="currentColor"/g' \
             "$HOME/.local/share/icons/$icon/$_ed_dir/$_ed_icon" 2>/dev/null || true
         done
       fi
@@ -2679,7 +2646,9 @@ install_icons() {
                  "scalable/categories" "symbolic/categories" "scalable/emblems" "symbolic/emblems" \
                  "scalable/emotes" "symbolic/mimetypes" "scalable/places" "symbolic/places" \
                  "symbolic/ui"; do
-      if ! grep -q "^$_adir$" "$_idx" 2>/dev/null; then
+      # Match the section header exactly; the bare path never appears on its own
+      # line, so the old check never matched and re-appended every run.
+      if ! grep -qxF "[$_adir]" "$_idx" 2>/dev/null; then
         # Add to Directories list (right before the first section entry)
         sed -i "/^Directories=/ s|$|,$_adir|" "$_idx" 2>/dev/null || true
         # Add section entry
@@ -2756,7 +2725,7 @@ install_icons() {
                      "scalable/categories" "symbolic/categories" "scalable/emblems" "symbolic/emblems" \
                      "scalable/emotes" "symbolic/mimetypes" "scalable/places" "symbolic/places" \
                      "symbolic/ui"; do
-          if ! sudo -u "$_user" grep -q "^$_adir$" "$_udir/index.theme" 2>/dev/null; then
+          if ! sudo -u "$_user" grep -qxF "[$_adir]" "$_udir/index.theme" 2>/dev/null; then
             sudo -u "$_user" sed -i "/^Directories=/ s|$|,$_adir|" "$_udir/index.theme" 2>/dev/null || true
             {
               echo ""
@@ -2769,7 +2738,7 @@ install_icons() {
           fi
         done
         sudo -u "$_user" find "$_udir" -name "*-symbolic.svg" -exec \
-          sed -i 's/fill="[^"]*"/fill="currentColor"/g; s/color="[^"]*"/color="currentColor"/g' {} + 2>/dev/null || true
+          sed -i 's/fill="#[^"]*"/fill="currentColor"/g; s/color="#[^"]*"/color="currentColor"/g' {} + 2>/dev/null || true
         sudo -u "$_user" gtk-update-icon-cache "$_udir/" 2>/dev/null || warn "Icon cache update failed for $_user"
         log "Applied icon fixes for $_user ($icon)"
       fi
@@ -3505,8 +3474,10 @@ apply_dconf() {
   gsettings set org.gnome.settings-daemon.plugins.power power-button-action "'interactive'" 2>/dev/null || true
   gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-timeout uint32 4800 2>/dev/null || true
 
-  # ── Session (never sleep) ──
-  gsettings set org.gnome.desktop.session idle-delay 0 2>/dev/null || true
+  # ── Session: blank the screen after 5 minutes idle ──
+  # With GNOME's default lock-enabled=true this also locks the session, so an
+  # unattended machine is not left open (macOS behaves the same way).
+  gsettings set org.gnome.desktop.session idle-delay 300 2>/dev/null || true
 
   # ── Default terminal → Kitty ──
   gsettings set org.gnome.desktop.default-applications.terminal exec 'kitty' 2>/dev/null || true
@@ -4009,7 +3980,7 @@ _apps_paint_list() {
 
 _apps_custom() {
   local answer='' err='' total key n sel first
-  local -a nums=()
+  local nums=''
   APPS_PICK=()
   total=${#APP_SORTED[@]}
   while true; do
@@ -4279,7 +4250,7 @@ prompt_remove_old_terminal() {
 # running (nothing to ask about — the step skips it too).
 prompt_firewalld() {
   _UI_QUESTION_TITLE='Disable firewalld?'
-  _UI_QUESTION_BODY=$'Yes stops the firewall manager. No keeps/enables it.\nManaged filtering and container integration can change when it stops.\nReview this security choice carefully. Enter defaults to Yes.'
+  _UI_QUESTION_BODY=$'Yes stops the firewall. Its rules are removed, so services on this machine\nbecome reachable from the local network. No keeps it on (recommended).\nEnter defaults to No.'
   # Only ask when firewalld is actually running — the box's premise is
   # "Firewalld is running and using ~30-50 MB RAM."
   if ! systemctl is-active firewalld >/dev/null 2>&1; then
@@ -4296,39 +4267,39 @@ fw_t="            ◆  DISABLE FIREWALLD?  ◆"
 fw1="  Firewalld is running and using ~30-50 MB RAM."
     echo -e "  ${YELLOW}║${NC}${fw1}$(printf '%*s' $((62 - ${#fw1})) '')${YELLOW}║${NC}"
     echo -e "  ${YELLOW}║${NC}                                                              ${YELLOW}║${NC}"
-fw2="  Disabling it is NOT a security disaster."
-    echo -e "  ${YELLOW}║${NC}  ${BOLD}${GREEN}${fw2}${NC}$(printf '%*s' $((60 - ${#fw2})) '')${YELLOW}║${NC}"
-fw3="  Your system still has iptables/nftables underneath."
+fw2="  Disabling it turns off your network firewall."
+    echo -e "  ${YELLOW}║${NC}  ${BOLD}${RED}${fw2}${NC}$(printf '%*s' $((60 - ${#fw2})) '')${YELLOW}║${NC}"
+fw3="  When firewalld stops, the rules it manages are removed,"
     echo -e "  ${YELLOW}║${NC}${fw3}$(printf '%*s' $((62 - ${#fw3})) '')${YELLOW}║${NC}"
-fw4="  Firewalld is just a frontend that manages those rules."
+fw4="  so anything listening on this machine becomes reachable"
     echo -e "  ${YELLOW}║${NC}${fw4}$(printf '%*s' $((62 - ${#fw4})) '')${YELLOW}║${NC}"
-fw5="  Your existing rules stay in place. No ports get exposed."
+fw5="  from the local network (cafe, school or office Wi-Fi)."
     echo -e "  ${YELLOW}║${NC}${fw5}$(printf '%*s' $((62 - ${#fw5})) '')${YELLOW}║${NC}"
-fw6="  Nothing opens up. Nothing breaks. No drama."
+fw6="  Keeping it on is the safe choice, especially on laptops."
     echo -e "  ${YELLOW}║${NC}${fw6}$(printf '%*s' $((62 - ${#fw6})) '')${YELLOW}║${NC}"
     echo -e "  ${YELLOW}║${NC}                                                              ${YELLOW}║${NC}"
-fw_warn="  ⚠  THINGS TO KEEP IN MIND:"
+fw_warn="  ⚠  IF YOU DISABLE IT:"
     echo -e "  ${YELLOW}║${NC}  ${BOLD}${RED}${fw_warn}${NC}$(printf '%*s' $((60 - ${#fw_warn})) '')${YELLOW}║${NC}"
     echo -e "  ${YELLOW}║${NC}                                                              ${YELLOW}║${NC}"
-fw_i1="  ◆  No firewall GUI — manage rules manually if needed"
+fw_i1="  ◆  Open services are exposed to your network"
     echo -e "  ${YELLOW}║${NC}  ${BOLD}${RED}${fw_i1}${NC}$(printf '%*s' $((60 - ${#fw_i1})) '')${YELLOW}║${NC}"
 fw_i2="  ◆  Docker/podman won't auto-add firewalld rules"
     echo -e "  ${YELLOW}║${NC}  ${BOLD}${RED}${fw_i2}${NC}$(printf '%*s' $((60 - ${#fw_i2})) '')${YELLOW}║${NC}"
-fw_i3="  ◆  No pop-up alerts for blocked connections"
+fw_i3="  ◆  The saving is small: about 30-50 MB of RAM"
     echo -e "  ${YELLOW}║${NC}  ${BOLD}${RED}${fw_i3}${NC}$(printf '%*s' $((60 - ${#fw_i3})) '')${YELLOW}║${NC}"
 fw_i4="  ◆  Re-enable:  sudo systemctl enable --now firewalld"
     echo -e "  ${YELLOW}║${NC}  ${BOLD}${RED}${fw_i4}${NC}$(printf '%*s' $((60 - ${#fw_i4})) '')${YELLOW}║${NC}"
     echo -e "  ${YELLOW}║${NC}                                                              ${YELLOW}║${NC}"
-fw_yn1="    Yes  — Disable firewalld (save RAM)"
-    echo -e "  ${YELLOW}║${NC}    ${BOLD}${GREEN}Y${NC}${BOLD}es${NC}  — Disable firewalld (save RAM)$(printf '%*s' $((62 - ${#fw_yn1})) '')${YELLOW}║${NC}"
-fw_yn2="    no   — Keep/enable firewalld"
-    echo -e "  ${YELLOW}║${NC}    ${BOLD}${YELLOW}n${NC}${BOLD}o${NC}   — Keep/enable firewalld$(printf '%*s' $((62 - ${#fw_yn2})) '')${YELLOW}║${NC}"
+fw_yn1="    yes  — Disable firewalld (saves ~30-50 MB)"
+    echo -e "  ${YELLOW}║${NC}    ${BOLD}${YELLOW}y${NC}${BOLD}es${NC}  — Disable firewalld (saves ~30-50 MB)$(printf '%*s' $((62 - ${#fw_yn1})) '')${YELLOW}║${NC}"
+fw_yn2="    No   — Keep firewalld on (recommended)"
+    echo -e "  ${YELLOW}║${NC}    ${BOLD}${GREEN}N${NC}${BOLD}o${NC}   — Keep firewalld on (recommended)$(printf '%*s' $((62 - ${#fw_yn2})) '')${YELLOW}║${NC}"
     echo -e "  ${YELLOW}║${NC}                                                              ${YELLOW}║${NC}"
-fw7="  Press Enter for default (Yes — disable)"
+fw7="  Press Enter for default (No — keep it on)"
     echo -e "  ${YELLOW}║${NC}${DIM}${fw7}$(printf '%*s' $((62 - ${#fw7})) '')${NC}${YELLOW}║${NC}"
     echo -e "  ${YELLOW}╚══════════════════════════════════════════════════════════════╝${NC}"
     echo ""
-    if confirm "Disable firewalld? [Y/n]: " Y; then
+    if confirm "Disable firewalld? [y/N]: " N; then
       INSTALL_DISABLE_FIREWALLD="true"
       echo -e "  ${GREEN}→ Firewalld will be disabled (saves ~30-50 MB)${NC}"
     else
@@ -4616,14 +4587,63 @@ finally:
 PY
 }
 
+# ── FedoraTahoe-GDM engine, pinned ──
+# The engine runs as root, so the installer never executes whatever the
+# repository happens to contain today. It fetches one reviewed commit, copies
+# it into a root-owned directory, and root verifies a digest over every file
+# before a single line runs. To move the pin: review the new commit, then
+# update BOTH values (digest = _gdm_engine_digest on a clean checkout).
+_GDM_ENGINE_REPO="https://github.com/eprahemi/FedoraTahoe-GDM.git"
+_GDM_ENGINE_COMMIT="73a4cb77cb3383acced1675b5804232d62c21877"
+_GDM_ENGINE_DIGEST="3da590c4f96dca647a85e7dbd84941381e8f1c655f069ffe874ea9adb8211dad"
+
+# sha256 over (relative path, content) of every regular file except .git.
+_gdm_engine_digest() {
+  ( cd "$1" && find . -type f ! -path './.git/*' -printf '%P\n' | LC_ALL=C sort |
+      while IFS= read -r _f; do sha256sum -- "$_f"; done | sha256sum | cut -d' ' -f1 )
+}
+
+# Fetch exactly the pinned commit into an empty directory.
+_gdm_engine_fetch() {
+  local dest="$1"
+  git -C "$dest" init -q 2>/dev/null &&
+    timeout 120 git -C "$dest" fetch -q --depth 1 "$_GDM_ENGINE_REPO" "$_GDM_ENGINE_COMMIT" 2>/dev/null &&
+    git -C "$dest" -c advice.detachedHead=false checkout -q FETCH_HEAD 2>/dev/null &&
+    [ "$(git -C "$dest" rev-parse HEAD 2>/dev/null)" = "$_GDM_ENGINE_COMMIT" ]
+}
+
+# Copy an engine tree into a fresh root-owned directory and verify it there,
+# where no unprivileged process can change it between check and use.
+# Prints the staged path; the caller removes it with sudo rm -rf.
+_gdm_engine_stage() {
+  local src="$1" stage digest
+  stage=$(sudo mktemp -d "/tmp/mactahoe-gdm-engine.XXXXXXXXXX") || return 1
+  if ! sudo cp -a -- "$src/." "$stage/" || ! sudo rm -rf -- "$stage/.git" ||
+     ! sudo chown -R root:root -- "$stage"; then
+    sudo rm -rf -- "$stage"
+    return 1
+  fi
+  digest=$(sudo bash -c "$(declare -f _gdm_engine_digest)"'
+_gdm_engine_digest "$1"' _ "$stage") || digest=''
+  if [ "$digest" != "$_GDM_ENGINE_DIGEST" ]; then
+    sudo rm -rf -- "$stage"
+    return 1
+  fi
+  printf '%s\n' "$stage"
+}
+
 setup_gdm() {
   next_step "GDM Login Screen Theme"
 
+  # Only an explicit Yes themes the login screen (the prompt, a saved answer,
+  # or `update gdm`, which passes INSTALL_LOGIN_WALLPAPER=true).
   local _gdm_requested=0
-  if [ "${INSTALL_LOGIN_WALLPAPER:-true}" = "true" ]; then
+  if [ "${INSTALL_LOGIN_WALLPAPER:-false}" = "true" ]; then
     _gdm_requested=1
   else
     _VISUAL_SKIP_REASON='not requested'
+    ok "GDM login screen skipped (you chose to keep your current login screen)"
+    return 0
   fi
 
   local wp="$BUNDLE/wallpapers"
@@ -4633,86 +4653,115 @@ setup_gdm() {
   local _gdm_ok=0
   local _gdm_fb_ok=0
 
-  if [ "$_gdm_requested" -eq 1 ]; then
-    if [ -f "$wp/login/Himeno Fedora LoginScreen.jpg" ]; then
-      bg="$wp/login/Himeno Fedora LoginScreen.jpg"
-    elif [ -f "$wp/desktop/Himeno Fedora.jpg" ]; then
-      bg="$wp/desktop/Himeno Fedora.jpg"
-    fi
+  if [ -f "$wp/login/Himeno Fedora LoginScreen.jpg" ]; then
+    bg="$wp/login/Himeno Fedora LoginScreen.jpg"
+  elif [ -f "$wp/desktop/Himeno Fedora.jpg" ]; then
+    bg="$wp/desktop/Himeno Fedora.jpg"
+  fi
 
-  # ── Apply with the runtime engine (FedoraTahoe-GDM) ──
+  # ── Apply with the runtime engine (FedoraTahoe-GDM, pinned + verified) ──
   # This is the same engine `gdm` uses and the only one verified against the
   # live GNOME release. Upstream tweaks.sh stays as a fallback for the rare
-  # case where the engine cannot be fetched.
-  if [ ! -f "$engine_script" ]; then
-    local _engine_tmp="${engine}.clone.$$"
-    rm -rf "$_engine_tmp"
-    if timeout 120 git clone --depth 1 https://github.com/eprahemi/FedoraTahoe-GDM.git "$_engine_tmp" 2>/dev/null; then
-      mkdir -p "$engine"
-      cp -a "$_engine_tmp/." "$engine/"
+  # case where no verified engine is available.
+  local _src="" _stage=""
+  if _mactahoe_workdir; then
+    _src="$_MCT_WORK/gdm-engine"
+    rm -rf -- "$_src"
+    if ! mkdir -p "$_src" || ! _gdm_engine_fetch "$_src"; then
+      warn "Could not download the pinned GDM engine"
+      _src=""
+    fi
+  fi
+  # Seed the copy the `gdm` command uses, only when it has none yet.
+  if [ -n "$_src" ] && [ ! -f "$engine_script" ]; then
+    if mkdir -p "$engine" &&
+       ( cd "$_src" && tar --exclude=./.git -cf - . ) | ( cd "$engine" && tar -xf - ); then
       chmod +x "$engine/gdm-wallpaper.sh" "$engine/restore.sh" 2>/dev/null || true
+    else
+      warn "Could not prepare the gdm command's engine copy — it downloads one on first use"
     fi
-    rm -rf "$_engine_tmp"
+  fi
+  # Offline: an existing engine copy is used only if it is byte-identical to the pin.
+  if [ -z "$_src" ] && [ -f "$engine_script" ]; then
+    _src="$engine"
   fi
 
-  if [ -f "$engine_script" ]; then
-    local _before="" _after="" _gdm_rc=0
-    if [ -f /usr/share/gnome-shell/gnome-shell-theme.gresource ]; then
-      _before=$(sha256sum /usr/share/gnome-shell/gnome-shell-theme.gresource 2>/dev/null | cut -d' ' -f1)
-    fi
-    if [ -n "$bg" ]; then
-      sudo bash "$engine_script" -g -nb -nd -b "$bg" || _gdm_rc=$?
-    else
-      sudo bash "$engine_script" -g -nb -nd || _gdm_rc=$?
-    fi
-    if [ -f /usr/share/gnome-shell/gnome-shell-theme.gresource ]; then
-      _after=$(sha256sum /usr/share/gnome-shell/gnome-shell-theme.gresource 2>/dev/null | cut -d' ' -f1)
-    fi
-
-    if [ "$_gdm_rc" -eq 0 ] && [ -n "$_after" ]; then
-      _gdm_ok=1
-      # Same bookkeeping the `gdm` command does: keep the applied image for
-      # `gdm save`, and record the installed bundle for `gdm protect`.
+  if [ -n "$_src" ]; then
+    if _stage=$(_gdm_engine_stage "$_src"); then
+      local _before="" _after="" _gdm_rc=0
+      if [ -f /usr/share/gnome-shell/gnome-shell-theme.gresource ]; then
+        _before=$(sha256sum /usr/share/gnome-shell/gnome-shell-theme.gresource 2>/dev/null | cut -d' ' -f1)
+      fi
       if [ -n "$bg" ]; then
-        cp "$bg" "$engine/.gdm-undo-copy.jpg" 2>/dev/null || true
-      fi
-      sudo cp /usr/share/gnome-shell/gnome-shell-theme.gresource "$engine/.last-gdm.gresource" 2>/dev/null || true
-      if [ -n "$_before" ] && [ "$_after" = "$_before" ]; then
-        ok "GDM login screen already up to date"
-      elif [ -n "$bg" ]; then
-        ok "GDM login screen themed — Himeno login wallpaper"
+        sudo bash "$_stage/gdm-wallpaper.sh" -g -nb -nd -b "$bg" || _gdm_rc=$?
       else
-        ok "GDM login screen themed"
+        sudo bash "$_stage/gdm-wallpaper.sh" -g -nb -nd || _gdm_rc=$?
+      fi
+      sudo rm -rf -- "$_stage" 2>/dev/null || true
+      if [ -f /usr/share/gnome-shell/gnome-shell-theme.gresource ]; then
+        _after=$(sha256sum /usr/share/gnome-shell/gnome-shell-theme.gresource 2>/dev/null | cut -d' ' -f1)
+      fi
+
+      if [ "$_gdm_rc" -eq 0 ] && [ -n "$_after" ]; then
+        _gdm_ok=1
+        # Same bookkeeping the `gdm` command does: keep the applied image for
+        # `gdm save`, and record the installed bundle for `gdm protect`.
+        mkdir -p "$engine" 2>/dev/null || true
+        if [ -n "$bg" ]; then
+          cp "$bg" "$engine/.gdm-undo-copy.jpg" 2>/dev/null || true
+        fi
+        sudo cp /usr/share/gnome-shell/gnome-shell-theme.gresource "$engine/.last-gdm.gresource" 2>/dev/null || true
+        sudo chown "$(id -u):$(id -g)" "$engine/.last-gdm.gresource" 2>/dev/null || true
+        if [ -n "$_before" ] && [ "$_after" = "$_before" ]; then
+          ok "GDM login screen already up to date"
+        elif [ -n "$bg" ]; then
+          ok "GDM login screen themed — Himeno login wallpaper"
+        else
+          ok "GDM login screen themed"
+        fi
+      else
+        warn "GDM engine failed (exit $_gdm_rc) — login screen not changed"
       fi
     else
-      warn "GDM engine failed (exit $_gdm_rc) — login screen not changed"
+      if [ "$_src" = "$engine" ]; then
+        warn "Saved GDM engine is not the pinned version (offline) — it was not run"
+      else
+        warn "GDM engine did not match its pinned fingerprint — it was not run"
+      fi
     fi
   fi
 
-    # Fallback: upstream tweaks.sh, only when the runtime engine did not run.
-    if [ "$_gdm_ok" -eq 0 ]; then
-      if _mactahoe_get_source /tmp/mactahoe-gtk && [ -f /tmp/mactahoe-gtk/tweaks.sh ]; then
-        local _fb_rc=0
-        if [ -n "$bg" ]; then
-          ( cd /tmp/mactahoe-gtk && sudo ./tweaks.sh -g -nb -nd -b "$bg" ) || _fb_rc=$?
-        else
-          ( cd /tmp/mactahoe-gtk && sudo ./tweaks.sh -g -nb -nd ) || _fb_rc=$?
-        fi
-        if [ "$_fb_rc" -eq 0 ]; then
-          _gdm_fb_ok=1
-          ok "GDM login screen themed via upstream tweaks.sh"
-        else
-          warn "GDM login screen not changed (upstream exit $_fb_rc)"
-          warn "  Apply it later with: gdm default"
-        fi
+  # Fallback: upstream tweaks.sh, only when the verified engine did not run.
+  # It runs from this run's private directory, never a shared /tmp path.
+  if [ "$_gdm_ok" -eq 0 ]; then
+    local _fb_repo=""
+    if [ -n "$_MCT_WORK" ] && [ -f "$_MCT_WORK/build/tweaks.sh" ]; then
+      _fb_repo="$_MCT_WORK/build"
+    elif _mactahoe_workdir && _mactahoe_get_source "$_MCT_WORK/gtk" && [ -f "$_MCT_WORK/gtk/tweaks.sh" ]; then
+      _fb_repo="$_MCT_WORK/gtk"
+    fi
+    if [ -n "$_fb_repo" ]; then
+      local _fb_rc=0
+      if [ -n "$bg" ]; then
+        ( cd "$_fb_repo" && sudo ./tweaks.sh -g -nb -nd -b "$bg" ) || _fb_rc=$?
       else
-        warn "No GDM engine available — login screen not changed"
+        ( cd "$_fb_repo" && sudo ./tweaks.sh -g -nb -nd ) || _fb_rc=$?
+      fi
+      if [ "$_fb_rc" -eq 0 ]; then
+        _gdm_fb_ok=1
+        ok "GDM login screen themed via upstream tweaks.sh"
+      else
+        warn "GDM login screen not changed (upstream exit $_fb_rc)"
         warn "  Apply it later with: gdm default"
       fi
+    else
+      warn "No GDM engine available — login screen not changed"
+      warn "  Apply it later with: gdm default"
     fi
   fi
 
-  # Hide Fedora logo on GDM login screen (runs regardless of theme)
+  # Hide the Fedora logo on the login screen. Part of the login theme the user
+  # said Yes to — never applied when the login screen was declined.
   local _logo_fail=0
   if ! sudo mkdir -p /etc/dconf/db/gdm.d; then
     warn "Could not prepare the GDM dconf directory — Fedora logo not hidden"
@@ -4734,11 +4783,6 @@ setup_gdm() {
     ok "Fedora logo hidden from GDM login screen"
   fi
 
-  if [ "$_gdm_requested" -eq 0 ]; then
-    ok "GDM login screen skipped (user opted out)"
-    if [ "$_logo_fail" -ne 0 ]; then return 1; fi
-    return 0
-  fi
   if [ "$_logo_fail" -ne 0 ]; then return 1; fi
   if [ "$_gdm_ok" -eq 0 ] && [ "$_gdm_fb_ok" -eq 0 ]; then
     return 1
@@ -4784,13 +4828,17 @@ setup_firefox_theme() {
   next_step "Firefox macOS Theme (userChrome.css)"
   FIREFOX_THEME_FAILED=0
 
-  local repo="/tmp/mactahoe-gtk"
-  # The theme step already builds from /tmp/mactahoe-build during this run.
-  # Reuse that tree for the single `tweaks.sh -f` call instead of cloning the
-  # upstream repo again (the /tmp/mactahoe-gtk copy only exists when the GDM
-  # runtime engine failed and fell back to upstream tweaks.sh).
-  if [ ! -f "$repo/tweaks.sh" ] && [ -f /tmp/mactahoe-build/tweaks.sh ]; then
-    repo="/tmp/mactahoe-build"
+  # Source trees live only in this run's private directory. Reuse the tree the
+  # theme step built (or the GDM fallback fetched) for the single
+  # `tweaks.sh -f` call instead of cloning the upstream repo again.
+  if ! _mactahoe_workdir; then
+    warn "Cannot create a private work directory — Firefox theme not applied"
+    FIREFOX_THEME_FAILED=1
+    return 1
+  fi
+  local repo="$_MCT_WORK/gtk"
+  if [ ! -f "$repo/tweaks.sh" ] && [ -f "$_MCT_WORK/build/tweaks.sh" ]; then
+    repo="$_MCT_WORK/build"
   fi
   if [ ! -f "$repo/tweaks.sh" ]; then
     log "Preparing MacTahoe source for Firefox theming (upstream or vendored)"
@@ -5340,29 +5388,9 @@ setup_terminal() {
     _step_fail=1
   fi
 
-  # Scan all users for stale kitty.desktop referencing deleted kitty-maximized wrapper
-  # or with Name=kitty (won't match GNOME "Terminal" search)
-  local desktop_src
-  desktop_src="$BUNDLE/desktop/kitty.desktop"
-  [ -f "$desktop_src" ] || desktop_src="/usr/share/applications/kitty.desktop"
-  if [ -f "$desktop_src" ]; then
-    for _h in /home/*; do
-      _entry="$_h/.local/share/applications/kitty.desktop"
-      if [ -f "$_entry" ] && grep -q "kitty-maximized\|^Name=kitty$" "$_entry" 2>/dev/null; then
-        _owner=$(stat -c '%U' "$_h" 2>/dev/null || echo root)
-        if [ "$_owner" != "root" ]; then
-          if cp "$desktop_src" "$_entry" && chown "$_owner:" "$_entry"; then
-            log "Fixed stale kitty.desktop for $_owner"
-          else
-            warn "Could not repair kitty.desktop for $_owner"
-            _step_fail=1
-          fi
-        fi
-      fi
-      unset _entry _owner
-    done
-  fi
-  unset desktop_src _h
+  # The entry above is this account's own launcher (bundle copy, or the
+  # system one). Other accounts' home folders are never modified: an
+  # unprivileged chown there cannot succeed, and their files are not ours.
 
   if [ "$_step_fail" -ne 0 ]; then return 1; fi
   ok "Kitty is now the default terminal"
@@ -5916,7 +5944,16 @@ finalize() {
 
   # ── 1. Temporary files from this installer ──
   log "Cleaning installer temporary files..."
-  rm -rf /tmp/mactahoe-* /tmp/mac-sounds /tmp/ext-* 2>/dev/null || true
+  if [ -n "${_MCT_WORK:-}" ]; then rm -rf -- "$_MCT_WORK" 2>/dev/null || true; _MCT_WORK=""; fi
+  # Fixed build paths left by releases before 3.7.38. Removed only when this
+  # account owns them and they are real directories, never symlinks. Other
+  # mactahoe-* temp entries may belong to a script still running.
+  local _legacy
+  for _legacy in /tmp/mactahoe-build /tmp/mactahoe-gtk /tmp/mac-sounds; do
+    if [ -d "$_legacy" ] && [ ! -L "$_legacy" ] && [ -O "$_legacy" ]; then
+      rm -rf -- "$_legacy" 2>/dev/null || true
+    fi
+  done
   # RPM downloads are removed by install_rpmfusion from its private staging dir.
 
   # ── 1b. Remove old commit-based cache files (pre-v1.4 migration) ──
@@ -5948,9 +5985,8 @@ finalize() {
 
   # Orphaned RPM removal is user-controlled, not part of theme installation.
 
-  # ── 9. Old system journal logs (keep last 3 days) ──
-  log "Trimming old system logs (keeping 3 days)..."
-  sudo journalctl --vacuum-time=3d 2>/dev/null || true
+  # System journal logs are left alone: journald already rotates them, and
+  # deleting history without asking removes evidence needed for diagnosis.
 
   # ── 10. Mirror unresolvable app icons (Flatpak + system + user-local) ──
   if ! mirror_flatpak_icons; then
@@ -5959,12 +5995,17 @@ finalize() {
 
   # ── 11. Rebuild all icon theme caches (Adwaita + local + Flatpak hicolor) ──
   log "Rebuilding icon caches for all themes..."
-  for _ictx in /usr/share/icons/Adwaita /usr/share/icons/AdwaitaLegacy \
-               "$HOME/.local/share/icons/MacTahoe" "$HOME/.local/share/icons/MacTahoe-dark" \
-               "$HOME/.local/share/icons/hicolor" \
-               "/var/lib/flatpak/exports/share/icons/hicolor"; do
+  # User-owned caches are rebuilt as the user; system caches need root.
+  for _ictx in "$HOME/.local/share/icons/MacTahoe" "$HOME/.local/share/icons/MacTahoe-dark" \
+               "$HOME/.local/share/icons/hicolor"; do
     if [ -d "$_ictx" ]; then
       gtk-update-icon-cache "$_ictx" 2>/dev/null || warn "Icon cache update failed for $_ictx"
+    fi
+  done
+  for _ictx in /usr/share/icons/Adwaita /usr/share/icons/AdwaitaLegacy \
+               "/var/lib/flatpak/exports/share/icons/hicolor"; do
+    if [ -d "$_ictx" ]; then
+      sudo gtk-update-icon-cache "$_ictx" 2>/dev/null || warn "Icon cache update failed for $_ictx"
     fi
   done
   if command -v sudo &>/dev/null; then
@@ -6125,8 +6166,8 @@ echo -e "  ${CYAN}║${NC}"'                                                    
 gnome_text="  GNOME ${GNOME_VER}  ◆  Kitty Terminal  ◆  Fish Shell"
 echo -e "  ${CYAN}║${NC}  ${DIM}GNOME${NC} ${GNOME_VER}  ${DIM}◆  Kitty Terminal  ◆  Fish Shell${NC}$(printf '%*s' $((62 - ${#gnome_text})) '')${CYAN}║${NC}"
 echo -e "  ${CYAN}║${NC}"'                                                              '"${CYAN}║${NC}"
-step28="◆  28-Step Installer    ◆  Auto-detects your system    ◆"
-echo -e "  ${CYAN}║${NC}  ${DIM}${step28}${NC}$(printf '%*s' $((60 - ${#step28})) '')${CYAN}║${NC}"
+step29="◆  29-Step Installer    ◆  Auto-detects your system    ◆"
+echo -e "  ${CYAN}║${NC}  ${DIM}${step29}${NC}$(printf '%*s' $((60 - ${#step29})) '')${CYAN}║${NC}"
 theme_text="  ◆  Theme compiles for your GNOME ${GNOME_VER}"
 echo -e "  ${CYAN}║${NC}  ${DIM}◆${NC}  Theme compiles for your GNOME ${BOLD}${GNOME_VER}${NC}$(printf '%*s' $((62 - ${#theme_text})) '')${CYAN}║${NC}"
 kitty_fish_line="  ◆  Sets up Kitty, Fish, icons, fonts, sounds"
@@ -6139,7 +6180,6 @@ echo -e "  ${CYAN}╚═══════════════════�
 echo ""
 
 __system_dashboard
-# Simulated security/network numbers and artificial delays are not shown/run.
 
 # ── Before any prompts, load saved answers from state ──
 # This populates INSTALL_DESKTOP_WALLPAPER, INSTALL_LOGIN_WALLPAPER,

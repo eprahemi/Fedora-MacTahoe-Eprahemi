@@ -1,11 +1,30 @@
 {
-  "latest_version": "3.7.37",
-  "bootstrap_sha256": "753ee03fdb172b3e45e0400bfa7b6177071bcde5b5b9dc4c1229d841433a1ff9",
-  "install_sha256": "e8d6f69165937a0a63901d064bcf7629597896dfe7c0eee1f0c966e518a23da3",
+  "latest_version": "3.7.38",
+  "bootstrap_sha256": "785c9022723b187aacb4755632b63c6d100a3f406c6018e8507d6178a4cba947",
+  "install_sha256": "598453757923fceb452534f3f77b19836b3f7408da71c6543e2e424bb68bfcf5",
   "update_sha256": "76c75bef34e49dfb39d1be1d6e3e3ac3ff6f41e27ddd7301d10171e309247399",
   "uninstall_sha256": "cceaeecce187adf5fb81afe72c3108dc23683141257227333312d929aa84f4cb",
   "asset_helper_sha256": "5791bdafc4cd77604c47aa530df4f4e31d6f23b2de3b48f08bb571b8059cfd78",
   "changelog": [
+    {
+      "version": "3.7.38",
+      "changes": [
+        "Security: source and build trees (theme, Firefox, GDM fallback) now live in a private per-run directory instead of fixed shared /tmp paths, and bootstrap downloads into a private directory that is removed afterwards.",
+        "Security: the GDM login engine is pinned to a reviewed commit and verified by a file digest inside a root-owned directory before it runs as root.",
+        "Security: saved answers and the update manifest are loaded as data, never through eval.",
+        "Security: the passwd command edits a validated copy of /etc/sudoers and swaps it in atomically, so a failed edit can no longer lock sudo, and only the exact NOPASSWD line of the current user is touched.",
+        "Firewall prompt now defaults to No (keep firewalld) and explains accurately that stopping it removes its filtering rules.",
+        "The screen now blanks and locks after 5 minutes idle instead of never.",
+        "The installer no longer deletes system journal logs.",
+        "The Fedora logo is hidden on the login screen only when the login screen theme was chosen.",
+        "GNOME Weather is removed only when Mousam, its replacement, is selected or installed.",
+        "A failed NVIDIA driver install is reported as failed; Secure Boot systems get the steps to enroll the signing key.",
+        "Microsoft Edge is skipped with a clear message on non-x86_64 machines.",
+        "Fix icon index sections being appended again on every run, and keep hollow (fill=\"none\") symbolic icon shapes intact.",
+        "System icon caches are rebuilt with sudo; other accounts' home folders are no longer modified.",
+        "Remove the decorative fake tunnel and speed-test screens, fix doubled --noninteractive on Flatpak installs, and correct the splash to 29 steps."
+      ]
+    },
     {
       "version": "3.7.37",
       "changes": [
@@ -653,8 +672,8 @@
     "apply_desktop_entries": "1.0",
     "ensure_celluloid_default": "1.0",
     "configure_nautilus_defaults": "3.7.29",
-    "apply_configs": "3.7.22",
-    "apply_dconf": "3.7.22",
+    "apply_configs": "3.7.38",
+    "apply_dconf": "3.7.38",
     "optimize_system_resources": "1.1",
     "apply_wallpapers": "3.7.36",
     "install_custom_avatars": "3.7.22",

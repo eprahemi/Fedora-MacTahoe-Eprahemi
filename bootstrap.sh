@@ -720,8 +720,8 @@ flatpak() {
     install|uninstall)
       # Installer routes target the default system installation. Authenticate
       # before work rather than allowing a hidden Polkit/password interaction.
-      local action=$1; shift
-      sudo flatpak "$action" --noninteractive "$@" ;;
+      # The sudo() wrapper below adds --noninteractive for these two actions.
+      sudo flatpak "$@" ;;
     remote-add) sudo flatpak "$@" ;;
     *) command flatpak "$@" ;;
   esac
@@ -845,7 +845,14 @@ _FED_TEE_PID=$!
 set -euo pipefail
 
 REPO="https://github.com/eprahemi/Fedora-MacTahoe-Eprahemi.git"
-TMP="/tmp/fedora-mactahoe"
+# A fresh private (0700) directory per run. A fixed shared path such as
+# /tmp/fedora-mactahoe could be pre-created by another local account; the
+# installer it contains is executed, so it must live somewhere only we own.
+_BOOT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fedora-mactahoe.XXXXXXXXXX") || {
+  printf 'Cannot create a private download directory.\n' >&2
+  exit 1
+}
+TMP="$_BOOT_DIR/bundle"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
 BOLD='\033[1m'; WHITE='\033[1;37m'; DIM='\033[2m'
@@ -860,6 +867,11 @@ _fed_log_finalize() {
   if [ -n "${_clone_pid:-}" ]; then
     kill "$_clone_pid" 2>/dev/null || true
     wait "$_clone_pid" 2>/dev/null || true
+  fi
+  # The downloaded bundle is only needed while install.sh runs.
+  if [ -n "${_BOOT_DIR:-}" ] && [ -d "$_BOOT_DIR" ]; then
+    cd / 2>/dev/null || true
+    rm -rf -- "$_BOOT_DIR" 2>/dev/null || true
   fi
   if [ "${_UI_ACTIVE:-0}" = 1 ]; then
     _ui_finish 'Preparation stopped. Review the session log and try again when ready.'
@@ -1100,7 +1112,7 @@ fi
 # ── Download bundle (silent clone + live progress bar) ──
 echo ""
 rm -rf "$TMP"
-_clone_log=$(mktemp 2>/dev/null || echo /tmp/mct-clone.$$)
+_clone_log=$(mktemp "$_BOOT_DIR/clone-log.XXXXXXXX") || exit 1
 while :; do
 timeout 180 git clone --depth 1 --progress "$REPO" "$TMP" >"$_clone_log" 2>&1 &
 _clone_pid=$!

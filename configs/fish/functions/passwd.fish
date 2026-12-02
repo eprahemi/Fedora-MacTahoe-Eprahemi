@@ -4,6 +4,76 @@
 # /etc/sudoers and comments/uncomments it, or creates it.
 # Fedora MacTahoe Eprahemi Edition © 2026
 # ══════════════════════════════════════════════════════════════
+# ── Safe sudoers edit ──
+# Every change happens in ONE root process: copy /etc/sudoers to a private
+# file in /etc, edit the copy, validate it with visudo, then atomically
+# rename it over the original. /etc/sudoers is never left invalid, even for
+# a moment — an invalid live file disables sudo itself, so a "restore with
+# sudo" afterwards could never run. Only the exact NOPASSWD line of this
+# user is ever touched.
+#   $argv[1] = add | uncomment | comment     $argv[2] = user
+#   returns 0 changed · 2 validation failed (nothing changed)
+#           3 nothing to change · other = error (nothing changed)
+function __passwd_edit_sudoers
+    set -l py '
+import os, re, stat, subprocess, sys, tempfile
+mode, user = sys.argv[1], sys.argv[2]
+if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", user):
+    sys.exit(5)
+path = "/etc/sudoers"
+with open(path) as handle:
+    original = handle.read()
+name = re.escape(user)
+gap = r"\s+ALL=\(ALL\)\s+NOPASSWD:\s+ALL\b"
+active = re.compile(r"^\s*" + name + gap)
+commented = re.compile(r"^\s*#\s*" + name + gap)
+lines = original.splitlines(keepends=True)
+changed = False
+if mode == "comment":
+    for index, line in enumerate(lines):
+        if active.match(line):
+            lines[index] = "#" + line
+            changed = True
+elif mode == "uncomment":
+    for index, line in enumerate(lines):
+        if commented.match(line):
+            lines[index] = re.sub(r"^(\s*)#\s*", r"\1", line, count=1)
+            changed = True
+            break
+elif mode == "add":
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    lines.append(user + " ALL=(ALL) NOPASSWD: ALL\n")
+    changed = True
+else:
+    sys.exit(6)
+if not changed:
+    sys.exit(3)
+info = os.stat(path)
+fd, staged = tempfile.mkstemp(prefix=".sudoers-mactahoe-", dir="/etc")
+try:
+    with os.fdopen(fd, "w") as handle:
+        handle.write("".join(lines))
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chown(staged, info.st_uid, info.st_gid)
+    os.chmod(staged, stat.S_IMODE(info.st_mode))
+    check = subprocess.run(["visudo", "-c", "-q", "-f", staged],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if check.returncode != 0:
+        sys.exit(2)
+    with open(path) as handle:
+        if handle.read() != original:
+            sys.exit(4)
+    os.replace(staged, path)
+    staged = None
+finally:
+    if staged is not None and os.path.exists(staged):
+        os.unlink(staged)
+'
+    sudo python3 -I -c "$py" $argv[1] $argv[2]
+end
+
 function passwd --description 'Toggle passwordless sudo for the current user'
     # ── Color palette ──
     set -l C  (printf "\e[0m")
@@ -224,19 +294,13 @@ function passwd --description 'Toggle passwordless sudo for the current user'
         if test "$ro_uncommented" -eq 0 -a "$ro_commented" -eq 0
             set -l answer (string lower (read -P "  ⚠️  No NOPASSWD line found for $user.  Add one? [Y/n] " -l -n 1 ans; echo "$ans"))
             if test "$answer" = "y" -o "$answer" = ""
-                # ─── Add new NOPASSWD line ───
-                set -l bak_file /tmp/sudoers.bak
+                # ─── Add new NOPASSWD line (validated before it goes live) ───
                 echo -e "  $D📝  Adding NOPASSWD line for $CY$B$user$C$D ...$C"
-                sudo cp "$sudoers" "$bak_file"
-                echo "$user ALL=(ALL) NOPASSWD: ALL" | sudo tee -a "$sudoers" >/dev/null 2>&1
-                if sudo visudo -c -f "$sudoers" &>/dev/null
-                    sudo rm -f "$bak_file"
+                if __passwd_edit_sudoers add "$user"
                     echo -e "  $GR✅  Passwordless sudo enabled for $CY$B$user$C\n"
                 else
-                    sudo cp "$bak_file" "$sudoers"
-                    sudo rm -f "$bak_file"
-                    echo -e "\n  $RE✘  visudo validation failed — change reverted.$C"
-                    echo -e "  $D    The sudoers file may have been corrupted. No changes applied.$C\n"
+                    echo -e "\n  $RE✘  The change did not pass visudo validation.$C"
+                    echo -e "  $D    /etc/sudoers was not modified.$C\n"
                     return 1
                 end
             else
@@ -298,47 +362,45 @@ function passwd --description 'Toggle passwordless sudo for the current user'
         return 0
     end
 
-    # ─── Perform edit ───
-    set -l bak_file /tmp/sudoers.bak
-    sudo cp "$sudoers" "$bak_file"
-
+    # ─── Perform edit (validated copy, atomic replace) ───
+    set -l edit_mode
     if test "$do_enable" -eq 1
         if test "$commented" -eq 1
-            # Line exists but commented — uncomment it
+            # Line exists but commented — uncomment exactly that line
             echo -e "\n  $D📝  Enabling passwordless sudo for $CY$B$user$C$D ...$C"
-            sudo sed -ri "s/^[[:space:]]*#[[:space:]]*($user)/\1/" "$sudoers"
+            set edit_mode uncomment
         else
             # Line doesn't exist at all — append a new one
             echo -e "\n  $D📝  Adding NOPASSWD line for $CY$B$user$C$D ...$C"
-            echo "$user ALL=(ALL) NOPASSWD: ALL" | sudo tee -a "$sudoers" >/dev/null 2>&1
+            set edit_mode add
         end
     else
         if test "$uncommented" -eq 1
             # Line exists and is active — comment it out
             echo -e "\n  $D📝  Disabling passwordless sudo for $CY$B$user$C$D ...$C"
-            set -l sed_gap "[[:space:]]+ALL=\(ALL\)[[:space:]]+NOPASSWD:[[:space:]]+ALL"
-            sudo sed -ri "s/^[[:space:]]*$user$sed_gap/#&/" "$sudoers"
+            set edit_mode comment
         else
             # Line doesn't exist at all — nothing to disable
-            sudo rm -f "$bak_file"
             echo -e "\n  $YE⚠️   No NOPASSWD line found for $CY$B$user$C$YE — nothing to disable.$C\n"
             return 0
         end
     end
 
-    # ─── Validate with visudo ───
-    if sudo visudo -c -f "$sudoers" &>/dev/null
-        sudo rm -f "$bak_file"
+    __passwd_edit_sudoers $edit_mode "$user"
+    set -l edit_rc $status
+    if test $edit_rc -eq 0
         if test "$do_enable" -eq 1
             echo -e "  $GR✅  Passwordless sudo enabled for $CY$B$user$C\n"
         else
             echo -e "  $GR✅  Passwordless sudo disabled for $CY$B$user$C\n"
         end
+    else if test $edit_rc -eq 2
+        echo -e "\n  $RE✘  The change did not pass visudo validation.$C"
+        echo -e "  $D    /etc/sudoers was not modified.$C\n"
+        return 1
     else
-        sudo cp "$bak_file" "$sudoers"
-        sudo rm -f "$bak_file"
-        echo -e "\n  $RE✘  visudo validation failed — change reverted.$C"
-        echo -e "  $D    The sudoers file may have been corrupted. No changes applied.$C\n"
+        echo -e "\n  $RE✘  /etc/sudoers could not be updated (code $edit_rc).$C"
+        echo -e "  $D    Nothing was changed.$C\n"
         return 1
     end
 end
