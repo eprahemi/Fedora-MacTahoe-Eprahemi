@@ -309,7 +309,7 @@ WALLPAPER_18_URL="https://drive.usercontent.google.com/download?id=1-drP-JczsOLt
 # 18+ faces zip — Google Drive direct download
 FACES_18_URL="https://drive.usercontent.google.com/download?id=14kQk0BP-oGaY_wPrlNWBhd-gZ6mMocV9&export=download&confirm=t"
 # 🔥 Hot Billie & Jinx video edits zip — Google Drive direct download
-DOWNLOADS_URL="https://drive.usercontent.google.com/download?id=1oxKjLh_Ey94Kxz4S6hj36IE3Ojjy3V1t&export=download&confirm=t"
+DOWNLOADS_URL="https://drive.usercontent.google.com/download?id=1wUIquU9IPWF7w8BLzSXpF-NPrp2OTz5t&export=download&confirm=t"
 # Gintama video edit (mp4) — Google Drive direct download
 GINTAMA_URL="https://drive.usercontent.google.com/download?id=1zZn587151sm8033-WEekZkEt8JFRWVLk&export=download&confirm=t"
 
